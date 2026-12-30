@@ -141,5 +141,16 @@
     "Seconds between strikes": "Секунд между ударами",
     "Average pause between lightning strikes": "Средняя пауза между ударами молний",
     "Flash brightness": "Яркость вспышки",
-    "Brightness of the lightning flash": "Яркость вспышки молнии"
+    "Brightness of the lightning flash": "Яркость вспышки молнии",
+    "Masks": "Маски",
+    "Face mask:": "Маска на лицо:",
+    "Dog": "Собака",
+    "Cat": "Кот",
+    "Crown": "Корона",
+    "Pixel sunglasses": "Пиксельные очки",
+    "Mustache & hat": "Усы и шляпа",
+    "Clown": "Клоун",
+    "Heart eyes": "Сердечки в глазах",
+    "Halo": "Нимб",
+    "Fun masks are drawn on the detected face in Live mode (preview and virtual camera).": "Угарные маски рисуются на найденном лице в Live (превью и виртуальная камера)."
 }

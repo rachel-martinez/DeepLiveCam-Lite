@@ -1695,17 +1695,30 @@ class _ProcessingWorker(QThread):
 
             # Webcam effects run after face swap/enhancement so the face stays
             # sharp when background blur is enabled.
+            fx_cfg = modules.globals.fx_settings
             eyes = None
-            if modules.globals.fx_settings.get("laser_eyes") and cached_faces:
+            face_payload = None
+            want_laser = bool(fx_cfg.get("laser_eyes"))
+            want_mask = str(fx_cfg.get("mask", "none")) != "none"
+            if (want_laser or want_mask) and cached_faces:
                 pts = []
+                infos = []
                 for face in cached_faces[:6]:
                     kps = getattr(face, "kps", None)
-                    if kps is not None and len(kps) >= 2:
-                        pts.append((float(kps[0][0]), float(kps[0][1])))
-                        pts.append((float(kps[1][0]), float(kps[1][1])))
+                    if kps is None or len(kps) < 2:
+                        continue
+                    pts.append((float(kps[0][0]), float(kps[0][1])))
+                    pts.append((float(kps[1][0]), float(kps[1][1])))
+                    if len(kps) >= 5:
+                        bbox = getattr(face, "bbox", None)
+                        infos.append({
+                            "kps": [(float(p[0]), float(p[1])) for p in kps[:5]],
+                            "bbox": [float(v) for v in bbox[:4]] if bbox is not None else None,
+                        })
                 eyes = pts or None
+                face_payload = infos or None
             temp_frame = webcam_effects.apply(
-                temp_frame, modules.globals.fx_settings, eyes=eyes
+                temp_frame, modules.globals.fx_settings, eyes=eyes, faces=face_payload
             )
 
             if modules.globals.show_fps:

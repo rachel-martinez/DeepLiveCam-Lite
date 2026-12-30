@@ -614,6 +614,38 @@ class MainWindow(QMainWindow):
         cg.setColumnStretch(3, 1)
         lay.addWidget(chroma)
 
+        masks_box = QGroupBox(_("Masks"))
+        mg = QGridLayout(masks_box)
+        mg.setHorizontalSpacing(10)
+        mg.setVerticalSpacing(5)
+        mg.addWidget(QLabel(_("Face mask:")), 0, 0)
+        self._mask_options = [
+            (_("None"), "none"), (_("Dog"), "dog"), (_("Cat"), "cat"),
+            (_("Crown"), "crown"), (_("Pixel sunglasses"), "glasses"),
+            (_("Mustache & hat"), "mustache"), (_("Clown"), "clown"),
+            (_("Heart eyes"), "heart_eyes"), (_("Halo"), "halo"),
+        ]
+        self.cb_mask = QComboBox()
+        for label, val in self._mask_options:
+            self.cb_mask.addItem(label, val)
+        cur_mask = self._fx.get("mask", "none")
+        self.cb_mask.setCurrentIndex(
+            next((i for i, (_l, v) in enumerate(self._mask_options) if v == cur_mask), 0)
+        )
+        self.cb_mask.currentIndexChanged.connect(
+            lambda i: self._set_fx("mask", self.cb_mask.itemData(i))
+        )
+        mg.addWidget(self.cb_mask, 0, 1, 1, 3)
+        mhint = QLabel(_(
+            "Fun masks are drawn on the detected face in Live mode "
+            "(preview and virtual camera)."
+        ))
+        mhint.setObjectName("hintLabel")
+        mhint.setWordWrap(True)
+        mg.addWidget(mhint, 1, 0, 1, 4)
+        mg.setColumnStretch(1, 1)
+        lay.addWidget(masks_box)
+
         exp_box = QGroupBox(_("Experimental"))
         eg = QGridLayout(exp_box)
         eg.setHorizontalSpacing(10)

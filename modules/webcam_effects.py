@@ -44,6 +44,8 @@ _DEFAULTS = {
     "bg_image": "",                # picture path for replace_bg == "image"
     "bg_fit": "cover",             # cover | stretch
     "bg_color": "#1b2a4a",         # colour for replace_bg == "color"
+    # Fun face masks (drawn on the detected face in Live mode)
+    "mask": "none",                # none | dog | cat | crown | glasses | mustache | clown | heart_eyes | halo
     # Experimental
     "laser_eyes": False,
     "laser_intensity": 100,        # 20-200: beam brightness / thickness
@@ -494,6 +496,195 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
     return out
 
 
+# ─── fun face masks ──────────────────────────────────────────────────────
+
+MASK_NAMES = (
+    "none", "dog", "cat", "crown", "glasses", "mustache", "clown",
+    "heart_eyes", "halo",
+)
+
+
+def _face_geometry(face: dict):
+    """Extract drawing anchors (eyes, nose, mouth, bbox) from a face dict."""
+    if not isinstance(face, dict):
+        return None
+    kps = face.get("kps") or []
+    if len(kps) < 5:
+        return None
+    try:
+        le = (float(kps[0][0]), float(kps[0][1]))
+        re = (float(kps[1][0]), float(kps[1][1]))
+        nose = (float(kps[2][0]), float(kps[2][1]))
+        ml = (float(kps[3][0]), float(kps[3][1]))
+        mr = (float(kps[4][0]), float(kps[4][1]))
+    except (TypeError, ValueError, IndexError):
+        return None
+    bbox = face.get("bbox")
+    if bbox is not None and len(bbox) >= 4:
+        x1, y1, x2, y2 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+    else:
+        xs = [le[0], re[0], nose[0], ml[0], mr[0]]
+        ys = [le[1], re[1], nose[1], ml[1], mr[1]]
+        dx = (max(xs) - min(xs)) or 20.0
+        dy = (max(ys) - min(ys)) or 20.0
+        x1, x2 = min(xs) - dx * 0.30, max(xs) + dx * 0.30
+        y1, y2 = min(ys) - dy * 0.55, max(ys) + dy * 0.55
+    w, h = max(8.0, x2 - x1), max(8.0, y2 - y1)
+    return {
+        "le": le, "re": re, "nose": nose,
+        "mouth": ((ml[0] + mr[0]) / 2.0, (ml[1] + mr[1]) / 2.0),
+        "x1": x1, "y1": y1, "x2": x2, "y2": y2, "w": w, "h": h,
+        "cx": (x1 + x2) / 2.0, "cy": (y1 + y2) / 2.0,
+        "eye_d": max(8.0, math.hypot(re[0] - le[0], re[1] - le[1])),
+    }
+
+
+def _draw_one_mask(name: str, g: dict, t: float, ell, poly, line, circle) -> None:
+    x1, y1, x2, y2 = g["x1"], g["y1"], g["x2"], g["y2"]
+    w, h = g["w"], g["h"]
+    cx = g["cx"]
+    le, re, nose, mouth = g["le"], g["re"], g["nose"], g["mouth"]
+    ed = g["eye_d"]
+
+    if name == "dog":
+        ear, ear_dark = (46, 74, 136), (26, 46, 94)
+        nose_c, tongue, tongue_dark = (26, 26, 32), (126, 122, 246), (88, 78, 214)
+        ew, eh = int(0.20 * w), int(0.52 * h)
+        ell(x1 + 0.08 * w, y1 - 0.02 * h, ew, eh, -24, ear)
+        ell(x1 + 0.11 * w, y1 + 0.02 * h, ew * 0.55, eh * 0.60, -24, ear_dark)
+        ell(x2 - 0.08 * w, y1 - 0.02 * h, ew, eh, 24, ear)
+        ell(x2 - 0.11 * w, y1 + 0.02 * h, ew * 0.55, eh * 0.60, 24, ear_dark)
+        ell(nose[0], nose[1], 0.16 * w, 0.105 * h, 0, nose_c)
+        ell(nose[0] - 0.04 * w, nose[1] - 0.025 * h, 0.045 * w, 0.025 * h, 0, (120, 120, 130))
+        sway = math.sin(t * 5.0) * 0.03 * w
+        tx, ty = mouth[0] + sway, mouth[1] + 0.15 * h
+        ell(tx, ty, 0.12 * w, 0.19 * h, 0, tongue)
+        line((tx, ty - 0.10 * h), (tx, ty + 0.08 * h), tongue_dark, 2)
+    elif name == "cat":
+        ear, inner = (46, 46, 58), (150, 140, 250)
+        whisk, nose_c = (235, 235, 235), (120, 110, 250)
+        for side in (-1, 1):
+            bx = cx + side * 0.32 * w
+            tip = (bx + side * 0.14 * w, y1 - 0.36 * h)
+            poly([(bx - 0.21 * w, y1 + 0.01 * h), tip, (bx + 0.21 * w, y1 + 0.01 * h)], ear)
+            poly([(bx - 0.11 * w, y1 - 0.01 * h),
+                  (tip[0], y1 - 0.26 * h),
+                  (bx + 0.11 * w, y1 - 0.01 * h)], inner)
+        ell(nose[0], nose[1] + 0.01 * h, 0.10 * w, 0.065 * h, 0, nose_c)
+        for side in (-1, 1):
+            for k in (-1, 0, 1):
+                line((nose[0] + side * 0.10 * w, nose[1] + 0.06 * h + k * 0.02 * h),
+                     (nose[0] + side * 0.55 * w, nose[1] + k * 0.085 * h), whisk, 2)
+    elif name == "crown":
+        gold, dark = (36, 198, 250), (12, 128, 190)
+        base_y, peak, half = y1 - 0.04 * h, y1 - 0.40 * h, 0.44 * w
+        pts = [
+            (cx - half, base_y), (cx - half, peak + 0.10 * h),
+            (cx - 0.25 * w, base_y - 0.07 * h), (cx - 0.125 * w, peak),
+            (cx, base_y - 0.07 * h), (cx + 0.125 * w, peak),
+            (cx + 0.25 * w, base_y - 0.07 * h), (cx + half, peak + 0.10 * h),
+            (cx + half, base_y),
+        ]
+        poly(pts, gold)
+        for i in range(len(pts) - 1):
+            line(pts[i], pts[i + 1], dark, 2)
+        circle(cx - 0.125 * w, peak + 0.035 * h, 0.035 * w, (60, 60, 235))
+        circle(cx + 0.125 * w, peak + 0.035 * h, 0.035 * w, (235, 150, 50))
+        circle(cx, base_y - 0.02 * h, 0.03 * w, (230, 230, 230))
+    elif name == "glasses":
+        gc, shine = (18, 18, 24), (235, 235, 240)
+        ey = (le[1] + re[1]) / 2.0
+        top, hh = ey - 0.30 * ed, 0.62 * ed
+        lx1, lx2 = le[0] - 0.62 * ed, le[0] + 0.40 * ed
+        rx1, rx2 = re[0] - 0.40 * ed, re[0] + 0.62 * ed
+        poly([(lx1, top), (lx2, top), (lx2, top + hh), (lx1, top + hh)], gc)
+        poly([(rx1, top), (rx2, top), (rx2, top + hh), (rx1, top + hh)], gc)
+        poly([(lx2, top), (rx1, top), (rx1, top + 0.16 * ed), (lx2, top + 0.16 * ed)], gc)
+        for lx in (lx1, rx1):
+            lw = 1.02 * ed
+            line((lx + 0.16 * lw, top + 0.44 * hh), (lx + 0.34 * lw, top + 0.14 * hh), shine, 2)
+            line((lx + 0.34 * lw, top + 0.44 * hh), (lx + 0.46 * lw, top + 0.24 * hh), shine, 2)
+    elif name == "mustache":
+        dark, band = (24, 24, 30), (60, 60, 74)
+        ell(cx, y1 - 0.14 * h, 0.66 * w, 0.085 * h, 0, dark)      # hat brim
+        ell(cx, y1 - 0.34 * h, 0.40 * w, 0.24 * h, 0, dark)       # hat crown
+        ell(cx, y1 - 0.20 * h, 0.375 * w, 0.045 * h, 0, band)     # hat band
+        ell(nose[0] - 0.17 * w, nose[1] + 0.13 * h, 0.22 * w, 0.075 * h, 16, dark)
+        ell(nose[0] + 0.17 * w, nose[1] + 0.13 * h, 0.22 * w, 0.075 * h, -16, dark)
+        ell(cx, nose[1] + 0.10 * h, 0.10 * w, 0.055 * h, 0, dark)
+    elif name == "clown":
+        red, cheek, white = (40, 40, 235), (120, 120, 242), (245, 245, 245)
+        hair_cols = [(40, 40, 235), (30, 130, 250), (40, 210, 245),
+                     (70, 200, 70), (245, 150, 50), (200, 80, 180)]
+        for i in range(9):
+            ang = math.radians(190 + i * (160.0 / 8.0))
+            hx = cx + math.cos(ang) * 0.58 * w
+            hy = (y1 + 0.04 * h) + math.sin(ang) * 0.44 * h
+            circle(hx, hy, 0.105 * w, hair_cols[i % len(hair_cols)])
+        ell(cx - 0.33 * w, mouth[1] - 0.05 * h, 0.11 * w, 0.075 * h, 0, cheek)
+        ell(cx + 0.33 * w, mouth[1] - 0.05 * h, 0.11 * w, 0.075 * h, 0, cheek)
+        circle(nose[0], nose[1], 0.17 * w, red)
+        ell(nose[0] - 0.055 * w, nose[1] - 0.06 * w, 0.045 * w, 0.035 * h, 0, white)
+    elif name == "heart_eyes":
+        red, shine = (68, 48, 235), (245, 245, 245)
+        s = 0.31 * ed * (1.0 + 0.08 * math.sin(t * 6.0))
+        for ex, ey in (le, re):
+            pts = []
+            for k in range(24):
+                a = 2.0 * math.pi * k / 24.0
+                hx = 16.0 * math.sin(a) ** 3
+                hy = -(13.0 * math.cos(a) - 5.0 * math.cos(2 * a)
+                       - 2.0 * math.cos(3 * a) - math.cos(4 * a))
+                pts.append((ex + hx * s / 16.0, ey + hy * s / 16.0))
+            poly(pts, red)
+            circle(ex - 0.30 * s, ey - 0.30 * s, max(1.0, 0.10 * s), shine)
+    elif name == "halo":
+        gold, light = (60, 208, 250), (200, 240, 255)
+        hy = y1 - 0.34 * h
+        ell(cx, hy, 0.46 * w, 0.105 * h, 0, gold, max(3, int(0.045 * w)))
+        ell(cx, hy, 0.43 * w, 0.085 * h, 0, light, max(1, int(0.016 * w)))
+
+
+def _draw_mask(frame: np.ndarray, faces, cfg: dict, t: float | None = None) -> np.ndarray:
+    """Draw the selected fun mask on every detected face (max 4)."""
+    name = str(cfg.get("mask", "none"))
+    if name not in MASK_NAMES or name == "none" or not faces:
+        return frame
+    h, w = frame.shape[:2]
+    ov = np.zeros_like(frame)
+    mk = np.zeros((h, w), np.uint8)
+
+    def ell(cx, cy, ax, ay, ang=0, col=(255, 255, 255), th=-1):
+        c = (int(round(cx)), int(round(cy)))
+        a = (max(1, int(round(ax))), max(1, int(round(ay))))
+        cv2.ellipse(ov, c, a, ang, 0, 360, col, th, cv2.LINE_AA)
+        cv2.ellipse(mk, c, a, ang, 0, 360, 255, th, cv2.LINE_AA)
+
+    def poly(pts, col):
+        arr = np.array([(int(round(px)), int(round(py))) for px, py in pts], np.int32)
+        cv2.fillPoly(ov, [arr], col, cv2.LINE_AA)
+        cv2.fillPoly(mk, [arr], 255, cv2.LINE_AA)
+
+    def line(p1, p2, col, th=2):
+        a = (int(round(p1[0])), int(round(p1[1])))
+        b = (int(round(p2[0])), int(round(p2[1])))
+        cv2.line(ov, a, b, col, th, cv2.LINE_AA)
+        cv2.line(mk, a, b, 255, th, cv2.LINE_AA)
+
+    def circle(cx, cy, r, col):
+        ell(cx, cy, r, r, 0, col)
+
+    t_val = 0.0 if t is None else float(t)
+    for face in faces[:4]:
+        geo = _face_geometry(face)
+        if geo is not None:
+            _draw_one_mask(name, geo, t_val, ell, poly, line, circle)
+
+    alpha = mk.astype(np.float32) * (1.0 / 255.0)
+    # Overlay (ov) is opaque where drawn; the original frame stays elsewhere.
+    return cv2.blendLinear(frame, ov, 1.0 - alpha, alpha)
+
+
 _storm_state: dict = {"next": 0.0, "start": -10.0, "poly": None, "branches": [], "seed": 0}
 
 
@@ -595,6 +786,7 @@ def apply(
     settings: dict | None = None,
     eyes=None,
     time_s: float | None = None,
+    faces=None,
 ) -> np.ndarray:
     """Return a frame with the selected effects. Input is never modified."""
     cfg = dict(DEFAULTS)
@@ -611,6 +803,7 @@ def apply(
         or replace
         or cfg.get("laser_eyes")
         or cfg.get("thunderstorm")
+        or cfg.get("mask", "none") != "none"
         or cfg.get("blur_bg")
         or cfg.get("blur_all")
         or cfg.get("filter", "none") != "none"
@@ -658,6 +851,8 @@ def apply(
         out = _vignette(out)
     if cfg.get("grain"):
         out = _grain(out, int(cfg.get("grain", 0)))
+    if cfg.get("mask", "none") != "none" and faces:
+        out = _draw_mask(out, faces, cfg, time.time() if time_s is None else time_s)
     if cfg.get("laser_eyes") and eyes:
         out = _laser_eyes(out, eyes, cfg, time_s)
     if cfg.get("thunderstorm"):
