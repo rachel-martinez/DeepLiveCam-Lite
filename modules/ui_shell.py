@@ -666,6 +666,22 @@ class MainWindow(QMainWindow):
         )
         eg.addWidget(self.s_laser_ay, 5, 1, 1, 3)
 
+        self.sw_storm = self._fx_toggle(
+            "thunderstorm", "Thunderstorm (lightning flashes)",
+            _("Realistic random lightning: a glowing bolt and a flickering flash across the whole frame in Live mode"),
+        )
+        eg.addWidget(self.sw_storm, 6, 0, 1, 4)
+        eg.addWidget(QLabel(_("Seconds between strikes")), 7, 0)
+        self.s_storm_interval = self._fx_slider(
+            2, 20, "storm_interval", _("Average pause between lightning strikes")
+        )
+        eg.addWidget(self.s_storm_interval, 7, 1, 1, 3)
+        eg.addWidget(QLabel(_("Flash brightness")), 8, 0)
+        self.s_storm_power = self._fx_slider(
+            30, 150, "storm_intensity", _("Brightness of the lightning flash")
+        )
+        eg.addWidget(self.s_storm_power, 8, 1, 1, 3)
+
         eg.setColumnStretch(1, 1)
         lay.addWidget(exp_box)
         lay.addStretch(1)

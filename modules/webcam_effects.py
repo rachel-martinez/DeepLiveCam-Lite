@@ -51,6 +51,10 @@ _DEFAULTS = {
     "laser_aim_mode": "camera",    # camera (converge into the aim point) | fan (sideways)
     "laser_aim_x": 0,              # -100..100: aim point offset from the frame centre
     "laser_aim_y": 0,
+    # Experimental: thunderstorm
+    "thunderstorm": False,
+    "storm_interval": 5,           # seconds between lightning strikes
+    "storm_intensity": 100,        # 30-150: flash brightness
 }
 DEFAULTS = dict(_DEFAULTS)
 FILTER_NAMES = ("none", "bw", "sepia", "cool", "warm", "neon", "invert")
@@ -270,9 +274,24 @@ def _chroma_alpha(frame: np.ndarray, cfg: dict) -> np.ndarray:
 
     sim = float(cfg.get("chroma_similarity", 45))
     smooth = float(cfg.get("chroma_smoothness", 15))
-    lo = max(10.0, 175.0 - sim * 1.45)   # sim 45 -> ~110, sim 100 -> ~30
+    lo = max(20.0, 185.0 - sim * 1.45)   # sim 45 -> ~120, sim 100 -> ~40
     hi = lo + 12.0 + smooth * 1.2        # soft ramp width
-    alpha = (1.0 - np.clip((excess_norm - lo) / max(hi - lo, 1.0), 0.0, 1.0)).astype(np.float32)
+    soft = (1.0 - np.clip((excess_norm - lo) / max(hi - lo, 1.0), 0.0, 1.0)).astype(np.float32)
+
+    # Border-connected flood fill: only key-coloured areas connected to the
+    # frame border are treated as real background.  Key-coloured patches
+    # enclosed inside the person (hair sheen, clothes, skin in coloured light,
+    # similar hues) are forced fully opaque — the matte can no longer eat the
+    # face or the clothes.
+    h, w = soft.shape[:2]
+    candidate = (excess_norm >= lo).astype(np.uint8)
+    num, labels, stats, _ = cv2.connectedComponentsWithStats(candidate, 8)
+    outer = np.zeros((h, w), np.uint8)
+    for label in range(1, num):
+        x, y, bw, bh, _area = stats[label]
+        if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
+            outer[labels == label] = 1
+    alpha = np.where(outer > 0, soft, 1.0).astype(np.float32)
 
     m = cv2.compare(alpha, 0.5, cv2.CMP_GT)  # 0/255 mask
     k3 = np.ones((3, 3), np.uint8)
@@ -475,6 +494,102 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
     return out
 
 
+_storm_state: dict = {"next": 0.0, "start": -10.0, "poly": None, "branches": [], "seed": 0}
+
+
+def _make_bolt(rng: np.random.Generator, w: int, h: int):
+    """Random branching lightning: main jagged polyline + side branches."""
+    top_x = rng.uniform(0.12, 0.88) * w
+    end_x = top_x + rng.uniform(-0.28, 0.28) * w
+    end_y = rng.uniform(0.60, 0.94) * h
+    steps = 14
+    pts = []
+    for i in range(steps + 1):
+        f = i / steps
+        px = top_x * (1 - f) + end_x * f + rng.uniform(-0.055, 0.055) * w
+        py = end_y * f
+        pts.append((px, py))
+    poly = np.array(pts, np.int32).reshape(-1, 1, 2)
+    branches = []
+    for _ in range(int(rng.integers(2, 5))):
+        idx = int(rng.integers(2, steps - 2))
+        bx, by = pts[idx]
+        dir_x = -1.0 if rng.random() < 0.5 else 1.0
+        blen = rng.uniform(0.10, 0.26) * w
+        drop = rng.uniform(0.18, 0.42) * h
+        segs = int(rng.integers(3, 6))
+        bpts = [(bx, by)]
+        for k in range(1, segs + 1):
+            f = k / segs
+            bpts.append((
+                bx + dir_x * blen * f + rng.uniform(-0.025, 0.025) * w,
+                by + drop * f + rng.uniform(-0.02, 0.02) * h,
+            ))
+        branches.append(np.array(bpts, np.int32).reshape(-1, 1, 2))
+    return poly, branches
+
+
+def _lightning(frame: np.ndarray, cfg: dict, t: float) -> np.ndarray:
+    """Experimental: realistic random lightning (thunderstorm) in Live mode.
+
+    Every ``storm_interval`` seconds (with random ±40% jitter) a new jagged
+    bolt with side branches is generated.  The strike is a triple flicker
+    (bright main strike, after-flash, faint echo) that lifts the whole frame
+    with a cool blue-white flash and draws the bolt in glow/beam/core layers.
+    Between strikes the frame is returned untouched.
+    """
+    interval = float(cfg.get("storm_interval", 5) or 5)
+    intensity = int(cfg.get("storm_intensity", 100))
+    if intensity <= 0:
+        return frame
+    state = _storm_state
+    if t >= state["next"] or state["poly"] is None:
+        state["seed"] = (state["seed"] + 1) & 0x7FFFFFFF
+        rng = np.random.default_rng(state["seed"])
+        state["poly"], state["branches"] = _make_bolt(rng, frame.shape[1], frame.shape[0])
+        state["start"] = t
+        state["next"] = t + max(1.0, interval * rng.uniform(0.55, 1.6))
+    age = t - state["start"]
+    if age < 0 or age > 0.55:
+        return frame
+    env = (
+        1.00 * math.exp(-((age - 0.03) / 0.035) ** 2)
+        + 0.65 * math.exp(-((age - 0.16) / 0.045) ** 2)
+        + 0.35 * math.exp(-((age - 0.31) / 0.06) ** 2)
+    )
+    if env < 0.02:
+        return frame
+    k = env * (intensity / 100.0)
+    kc = min(1.0, k)
+
+    # Ambient flash: cool blue-white lift over the whole frame.
+    out = np.clip(
+        frame.astype(np.float32) * (1.0 + 0.45 * k)
+        + np.array([int(80 * k), int(64 * k), int(44 * k)], np.float32),  # BGR
+        0, 255,
+    ).astype(np.uint8)
+
+    glow = np.zeros_like(frame)
+    mid = np.zeros_like(frame)
+    core = np.zeros_like(frame)
+    shapes = [state["poly"], *state["branches"]]
+    for i, shape in enumerate(shapes):
+        main = i == 0
+        cv2.polylines(glow, [shape], False,
+                      (int(235 * kc), int(170 * kc), int(105 * kc)),
+                      10 if main else 6, cv2.LINE_AA)
+        cv2.polylines(mid, [shape], False,
+                      (int(255 * kc), int(232 * kc), int(196 * kc)),
+                      4 if main else 2, cv2.LINE_AA)
+        cv2.polylines(core, [shape], False, (255, 255, 255), 2 if main else 1, cv2.LINE_AA)
+    glow = cv2.GaussianBlur(glow, (0, 0), 9.0)
+    mid = cv2.GaussianBlur(mid, (0, 0), 2.0)
+    out = cv2.add(out, glow)
+    out = cv2.add(out, mid)
+    out = cv2.add(out, core)
+    return out
+
+
 def apply(
     frame: np.ndarray,
     settings: dict | None = None,
@@ -495,6 +610,7 @@ def apply(
         chroma
         or replace
         or cfg.get("laser_eyes")
+        or cfg.get("thunderstorm")
         or cfg.get("blur_bg")
         or cfg.get("blur_all")
         or cfg.get("filter", "none") != "none"
@@ -544,4 +660,6 @@ def apply(
         out = _grain(out, int(cfg.get("grain", 0)))
     if cfg.get("laser_eyes") and eyes:
         out = _laser_eyes(out, eyes, cfg, time_s)
+    if cfg.get("thunderstorm"):
+        out = _lightning(out, cfg, time.time() if time_s is None else time_s)
     return out

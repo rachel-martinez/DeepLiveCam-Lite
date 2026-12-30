@@ -135,5 +135,11 @@
     "Aim X": "Прицел X",
     "Aim Y": "Прицел Y",
     "Move the aim point left/right: 0 = centre of the frame (the camera)": "Смещение точки прицела влево/вправо: 0 — центр кадра (камера)",
-    "Move the aim point up/down: 0 = centre of the frame (the camera)": "Смещение точки прицела вверх/вниз: 0 — центр кадра (камера)"
+    "Move the aim point up/down: 0 = centre of the frame (the camera)": "Смещение точки прицела вверх/вниз: 0 — центр кадра (камера)",
+    "Thunderstorm (lightning flashes)": "Гроза (вспышки молний)",
+    "Realistic random lightning: a glowing bolt and a flickering flash across the whole frame in Live mode": "Настоящие случайные молнии: светящаяся ветвистая молния и мерцающая вспышка по всему кадру в Live",
+    "Seconds between strikes": "Секунд между ударами",
+    "Average pause between lightning strikes": "Средняя пауза между ударами молний",
+    "Flash brightness": "Яркость вспышки",
+    "Brightness of the lightning flash": "Яркость вспышки молнии"
 }
