@@ -26,17 +26,19 @@
 
 ## Быстрый старт (Windows)
 
-1. Установите Python 3.10–3.14 (рекомендуется 3.14) и добавьте `ffmpeg` в `PATH`.
-2. В папке проекта:
-   ```bat
-   python -m venv venv
-   venv\Scripts\pip install -r requirements.txt
-   ```
-3. Запуск:
-   - `run.bat` — универсально (провайдер выбирается автоматически);
-   - `run-cuda.bat` — NVIDIA CUDA;
-   - `run-directml.bat` — AMD / Intel (DirectML).
+1. Установите Python 3.10–3.14 (рекомендуется 3.14; при установке отметьте
+   «Add python.exe to PATH») и добавьте `ffmpeg` в `PATH`.
+2. Запустите `run.bat` (или `run-cuda.bat` для NVIDIA / `run-directml.bat` для AMD/Intel).
+   При первом запуске скрипт **сам** создаст `venv` подходящим Python (3.10–3.14) и
+   установит зависимости — нужен интернет, займёт несколько минут и ~6 ГБ на диске.
+   Хотите поставить окружение заранее — запустите `setup.bat`.
+3. Если окружение уже готово, `run.bat` сразу открывает интерфейс.
 4. При первом запуске недостающие модели скачаются с Hugging Face.
+
+> `setup.bat` сам находит старый или неполный `venv` (например, созданный Python 3.6)
+> и пересоздаёт его на подходящей версии. `run.py`, запущенный системным Python,
+> автоматически перезапускается внутри `venv`, а если окружения ещё нет — подскажет
+> запустить `setup.bat` вместо трейсбека `No module named 'cv2'`.
 
 Виртуальная камера (Unity Video Capture): один раз запустите
 `INSTALL_VIRTUAL_CAMERA.bat` от имени администратора.
@@ -67,7 +69,9 @@ GFPGAN / GPEN-512 в интерфейсе.
 ## Структура
 
 ```text
-run.py                    точка входа
+run.bat / run-cuda.bat / run-directml.bat  запуск с автопроверкой окружения
+setup.bat, _ensure_env.bat  автоустановка: venv + зависимости (Python 3.10–3.14)
+run.py                    точка входа (с автопереходом в venv)
 modules/core.py           CLI, пайплайн обработки, флаг --ui
 modules/ui.py             полный интерфейс (MainWindow) и простой (SimpleWindow)
 modules/glass.py          настоящее жидкое стекло: GlassBackdrop, GlassCard
