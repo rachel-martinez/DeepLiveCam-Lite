@@ -128,5 +128,12 @@
     "Shoot glowing laser beams from the eyes in Live mode": "Стрелять светящимися лазерными лучами из глаз в режиме Live",
     "Laser power": "Мощность лазера",
     "Brightness and thickness of the beams": "Яркость и толщина лучей",
-    "Laser colour": "Цвет лазера"
+    "Laser colour": "Цвет лазера",
+    "Laser direction": "Направление лучей",
+    "Into the camera (aim point)": "В камеру (точка прицела)",
+    "Fan out sideways": "В стороны (веером)",
+    "Aim X": "Прицел X",
+    "Aim Y": "Прицел Y",
+    "Move the aim point left/right: 0 = centre of the frame (the camera)": "Смещение точки прицела влево/вправо: 0 — центр кадра (камера)",
+    "Move the aim point up/down: 0 = centre of the frame (the camera)": "Смещение точки прицела вверх/вниз: 0 — центр кадра (камера)"
 }

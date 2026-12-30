@@ -636,6 +636,36 @@ class MainWindow(QMainWindow):
         self.btn_laser_color = QPushButton(_("Colour..."))
         self.btn_laser_color.clicked.connect(self._pick_laser_color)
         eg.addWidget(self.btn_laser_color, 2, 2, 1, 2)
+
+        eg.addWidget(QLabel(_("Laser direction")), 3, 0)
+        self._laser_aim_modes = [
+            (_("Into the camera (aim point)"), "camera"),
+            (_("Fan out sideways"), "fan"),
+        ]
+        self.cb_laser_aim = QComboBox()
+        for label, val in self._laser_aim_modes:
+            self.cb_laser_aim.addItem(label, val)
+        cur_aim = self._fx.get("laser_aim_mode", "camera")
+        self.cb_laser_aim.setCurrentIndex(
+            next((i for i, (_l, v) in enumerate(self._laser_aim_modes) if v == cur_aim), 0)
+        )
+        self.cb_laser_aim.currentIndexChanged.connect(
+            lambda i: self._set_fx("laser_aim_mode", self.cb_laser_aim.itemData(i))
+        )
+        eg.addWidget(self.cb_laser_aim, 3, 1, 1, 3)
+        eg.addWidget(QLabel(_("Aim X")), 4, 0)
+        self.s_laser_ax = self._fx_slider(
+            -100, 100, "laser_aim_x",
+            _("Move the aim point left/right: 0 = centre of the frame (the camera)"),
+        )
+        eg.addWidget(self.s_laser_ax, 4, 1, 1, 3)
+        eg.addWidget(QLabel(_("Aim Y")), 5, 0)
+        self.s_laser_ay = self._fx_slider(
+            -100, 100, "laser_aim_y",
+            _("Move the aim point up/down: 0 = centre of the frame (the camera)"),
+        )
+        eg.addWidget(self.s_laser_ay, 5, 1, 1, 3)
+
         eg.setColumnStretch(1, 1)
         lay.addWidget(exp_box)
         lay.addStretch(1)

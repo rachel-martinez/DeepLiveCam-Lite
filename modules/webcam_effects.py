@@ -48,6 +48,9 @@ _DEFAULTS = {
     "laser_eyes": False,
     "laser_intensity": 100,        # 20-200: beam brightness / thickness
     "laser_color": "#ff2020",
+    "laser_aim_mode": "camera",    # camera (converge into the aim point) | fan (sideways)
+    "laser_aim_x": 0,              # -100..100: aim point offset from the frame centre
+    "laser_aim_y": 0,
 }
 DEFAULTS = dict(_DEFAULTS)
 FILTER_NAMES = ("none", "bw", "sepia", "cool", "warm", "neon", "invert")
@@ -229,56 +232,79 @@ def _key_bgr(cfg: dict) -> tuple[int, int, int]:
     return (0, 255, 0)
 
 
-def _chroma_alpha(frame: np.ndarray, cfg: dict) -> np.ndarray:
-    """Foreground alpha for chroma keying: 1 = person, 0 = key colour."""
-    key = np.uint8([[_key_bgr(cfg)]])
-    hsv_key = cv2.cvtColor(key, cv2.COLOR_BGR2HSV)[0, 0]
-    h0, s0 = float(hsv_key[0]), float(hsv_key[1])
-    if s0 < 40:  # greyish custom colour has no usable hue → green key
-        h0 = 60.0
+def _key_rule(cfg: dict) -> str:
+    """Which channel must dominate for the key colour: green | blue | red."""
+    b, g, r = _key_bgr(cfg)
+    if g >= r and g >= b:
+        return "green"
+    if b >= r and b >= g:
+        return "blue"
+    return "red"
 
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    h = hsv[..., 0].astype(np.int16)
-    s = hsv[..., 1]
-    v = hsv[..., 2]
-    diff = np.abs(h - int(round(h0)))
-    hue_dist = np.minimum(diff, 180 - diff)
+
+def _chroma_alpha(frame: np.ndarray, cfg: dict) -> np.ndarray:
+    """Foreground alpha for chroma keying: 1 = person, 0 = key colour.
+
+    Uses the lighting-invariant *channel excess* (key channel minus the
+    strongest other channel, normalised by the brightest channel) instead of
+    a plain HSV hue window.  Shadows on the green screen stay keyed out (the
+    ratio does not change with brightness) while green reflections on hair or
+    clothes are kept — the old hue window punched holes in exactly those
+    areas.  A small morphological open/close cleans specks and pinholes, and
+    the feathered matte is choked slightly so no green fringe survives.
+    All per-pixel work stays on single-channel ``cv2`` ops, so it fits a
+    live 30 fps pipeline.
+    """
+    rule = _key_rule(cfg)
+    b, g, r = cv2.split(frame)
+    if rule == "blue":
+        dominant, other = b, cv2.max(r, g)
+    elif rule == "red":
+        dominant, other = r, cv2.max(g, b)
+    else:
+        dominant, other = g, cv2.max(r, b)
+    excess = cv2.subtract(dominant, other)  # uint8, saturates at 0
+    brightest = cv2.max(cv2.max(b, g), r).astype(np.float32)
+    np.maximum(brightest, 1.0, out=brightest)
+    excess_norm = cv2.divide(excess.astype(np.float32), brightest, scale=255.0)
 
     sim = float(cfg.get("chroma_similarity", 45))
     smooth = float(cfg.get("chroma_smoothness", 15))
-    h_tol = 6.0 + sim * 0.55
-    s_min = max(0.0, 90.0 - sim * 1.4)
-    v_min = max(0.0, 70.0 - sim * 1.0)
-    keyed = ((hue_dist <= h_tol) & (s >= s_min) & (v >= v_min)).astype(np.float32)
-    alpha = 1.0 - keyed
+    lo = max(10.0, 175.0 - sim * 1.45)   # sim 45 -> ~110, sim 100 -> ~30
+    hi = lo + 12.0 + smooth * 1.2        # soft ramp width
+    alpha = (1.0 - np.clip((excess_norm - lo) / max(hi - lo, 1.0), 0.0, 1.0)).astype(np.float32)
+
+    m = cv2.compare(alpha, 0.5, cv2.CMP_GT)  # 0/255 mask
+    k3 = np.ones((3, 3), np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k3)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, k3)
+    alpha = m.astype(np.float32) * (1.0 / 255.0)
     if smooth > 0:
-        k = int(max(3, (int(smooth * 0.16) | 1)))
+        k = int(max(3, (int(1 + smooth * 0.12) | 1)))
         alpha = cv2.GaussianBlur(alpha, (k, k), 0)
+        # Choke the matte a little so the key colour fringe is cut away.
+        alpha = np.clip((alpha - 0.12) / 0.88, 0.0, 1.0).astype(np.float32)
     return alpha
 
 
 def _suppress_spill(frame: np.ndarray, cfg: dict) -> np.ndarray:
-    """Remove the key colour's cast from the subject (green/blue screen spill)."""
+    """Remove the key colour's cast from the subject (green/blue/red spill)."""
     strength = int(cfg.get("chroma_spill", 55))
     if strength <= 0:
         return frame
     amount = strength / 100.0
-    img = frame.astype(np.float32)
-    b, g, r = img[..., 0], img[..., 1], img[..., 2]
-    colour = cfg.get("chroma_color", "green")
-    if colour == "custom":
-        kb = _key_bgr(cfg)
-        if kb[1] >= kb[0] and kb[1] >= kb[2]:
-            colour = "green"
-        elif kb[0] >= kb[1] and kb[0] >= kb[2]:
-            colour = "blue"
-    if colour == "blue":
-        excess = np.clip(b - np.maximum(r, g), 0.0, None)
-        img[..., 0] = b - excess * amount
-    elif colour == "green":
-        excess = np.clip(g - np.maximum(r, b), 0.0, None)
-        img[..., 1] = g - excess * amount
-    return np.clip(img, 0, 255).astype(np.uint8)
+    rule = _key_rule(cfg)
+    b, g, r = cv2.split(frame)
+    if rule == "blue":
+        excess = cv2.subtract(b, cv2.max(r, g))
+        b = cv2.subtract(b, cv2.multiply(excess, amount))
+    elif rule == "red":
+        excess = cv2.subtract(r, cv2.max(g, b))
+        r = cv2.subtract(r, cv2.multiply(excess, amount))
+    else:
+        excess = cv2.subtract(g, cv2.max(r, b))
+        g = cv2.subtract(g, cv2.multiply(excess, amount))
+    return cv2.merge((b, g, r))
 
 
 # ─── background replacement ─────────────────────────────────────────────
@@ -353,18 +379,20 @@ def _composite(frame: np.ndarray, alpha: np.ndarray, cfg: dict) -> np.ndarray:
     if bg is None:
         # No background picked yet: show the keyed-out area as neutral dark.
         bg = np.full((h, w, 3), 24, np.uint8)
-    a = alpha[..., None]
-    out = frame.astype(np.float32) * a + bg.astype(np.float32) * (1.0 - a)
-    return np.clip(out, 0, 255).astype(np.uint8)
+    alpha = np.ascontiguousarray(alpha, dtype=np.float32)
+    return cv2.blendLinear(frame, bg, alpha, 1.0 - alpha)
 
 
 def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> np.ndarray:
     """Experimental: glowing laser beams shot from the eyes.
 
-    ``eyes`` is a flat list [(x1, y1), (x2, y2), ...] of eye keypoints (pairs
-    per face). Beams fan out from the face centre, flicker slightly and are
+    ``laser_aim_mode`` selects where the beams go: ``"camera"`` (default)
+    makes both beams converge into the aim point — the centre of the frame,
+    i.e. straight into the camera — while ``"fan"`` shoots them sideways.
+    ``laser_aim_x`` / ``laser_aim_y`` (-100..100) move the aim point across
+    the frame, so the gaze can be steered.  Beams flicker slightly and are
     built in three additive layers: wide soft glow, tight bright beam and a
-    white-hot core. Returns a new frame; the input is not modified.
+    white-hot core.  Returns a new frame; the input is not modified.
     """
     try:
         pts = [(float(x), float(y)) for x, y in (eyes or [])[:8]]
@@ -381,6 +409,13 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
     bgr = hex_to_bgr(cfg.get("laser_color", "#ff2020"), (36, 32, 255))
     if t is None:
         t = time.time()
+    mode = str(cfg.get("laser_aim_mode", "camera"))
+    aim_x = float(cfg.get("laser_aim_x", 0) or 0)
+    aim_y = float(cfg.get("laser_aim_y", 0) or 0)
+    aim = (
+        int(round(min(max(w * (0.5 + aim_x / 200.0), 0.0), float(w - 1)))),
+        int(round(min(max(h * (0.5 + aim_y / 200.0), 0.0), float(h - 1)))),
+    )
 
     beams = []
     for i in range(0, len(pts) - 1, 2):
@@ -389,15 +424,17 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
         mid_y = (a[1] + b[1]) / 2.0
         eye_dist = max(10.0, math.hypot(a[0] - b[0], a[1] - b[1]))
         for ex, ey in (a, b):
-            dx, dy = ex - mid_x, ey - mid_y
-            n = math.hypot(dx, dy) or 1.0
-            dx, dy = dx / n, dy / n + 0.16  # fan out, slightly downwards
-            n2 = math.hypot(dx, dy) or 1.0
-            dx, dy = dx / n2, dy / n2
-            end = (
-                int(round(ex + dx * unit * 1.5)),
-                int(round(ey + dy * unit * 1.5)),
-            )
+            if mode == "fan":
+                dx, dy = ex - mid_x, ey - mid_y
+                n = math.hypot(dx, dy) or 1.0
+                dx, dy = dx / n, dy / n + 0.16  # fan out, slightly downwards
+                n2 = math.hypot(dx, dy) or 1.0
+                end = (
+                    int(round(ex + dx / n2 * unit * 1.5)),
+                    int(round(ey + dy / n2 * unit * 1.5)),
+                )
+            else:
+                end = aim
             beams.append((int(round(ex)), int(round(ey)), end, eye_dist))
     if not beams:
         return frame
@@ -409,11 +446,13 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
     def _col(scale: float):
         return tuple(int(min(255, c * scale)) for c in bgr)
 
-    # 1) wide soft glow around the beams and the eyes
+    # 1) wide soft glow around the beams, the eyes and the aim impact
     glow = np.zeros_like(frame)
     for ex, ey, end, ed in beams:
         cv2.line(glow, (ex, ey), end, _col(0.55 * k), max(3, int(ed * 0.7)), cv2.LINE_AA)
         cv2.circle(glow, (ex, ey), max(3, int(ed * 0.45)), _col(0.65 * k), -1, cv2.LINE_AA)
+    if mode != "fan":
+        cv2.circle(glow, aim, max(4, int(eye_dist * 0.9)), _col(0.75 * k), -1, cv2.LINE_AA)
     glow = cv2.GaussianBlur(glow, (0, 0), max(2.0, eye_dist * 0.14))
     out = cv2.add(frame, glow)
 
@@ -421,6 +460,8 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
     mid = np.zeros_like(frame)
     for ex, ey, end, ed in beams:
         cv2.line(mid, (ex, ey), end, _col(0.95 * k), max(2, int(ed * 0.16)), cv2.LINE_AA)
+    if mode != "fan":
+        cv2.circle(mid, aim, max(2, int(eye_dist * 0.34)), _col(1.0 * k), -1, cv2.LINE_AA)
     mid = cv2.GaussianBlur(mid, (0, 0), 1.6)
     out = cv2.add(out, mid)
 
@@ -428,6 +469,8 @@ def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> n
     core = np.zeros_like(frame)
     for ex, ey, end, ed in beams:
         cv2.line(core, (ex, ey), end, (255, 255, 255), max(1, int(ed * 0.055)), cv2.LINE_AA)
+    if mode != "fan":
+        cv2.circle(core, aim, max(1, int(eye_dist * 0.12)), (255, 255, 255), -1, cv2.LINE_AA)
     out = cv2.add(out, core)
     return out
 
