@@ -340,6 +340,12 @@ def save_switch_states():
         "det_size": modules.globals.det_size,
         "theme": modules.globals.theme,
         "ui_mode": modules.globals.ui_mode,
+        "app_background": getattr(modules.globals, "app_background", ""),
+        "live_detect_interval": getattr(modules.globals, "live_detect_interval", 0),
+        "video_encoder": modules.globals.video_encoder or "libx264",
+        "video_quality": int(modules.globals.video_quality if modules.globals.video_quality is not None else 18),
+        "execution_threads": modules.globals.execution_threads,
+        "max_memory": modules.globals.max_memory,
         "virtual_camera": modules.globals.virtual_camera,
         "fx_settings": dict(modules.globals.fx_settings),
     }
@@ -389,6 +395,22 @@ def load_switch_states():
             modules.globals.theme = theme
         if state.get("ui_mode") in ("full", "simple"):
             modules.globals.ui_mode = state["ui_mode"]
+        if isinstance(state.get("app_background"), str):
+            modules.globals.app_background = state["app_background"]
+        iv = state.get("live_detect_interval")
+        if isinstance(iv, int) and 0 <= iv <= 10:
+            modules.globals.live_detect_interval = iv
+        if state.get("video_encoder") in ("libx264", "libx265", "libvpx-vp9"):
+            modules.globals.video_encoder = state["video_encoder"]
+        q = state.get("video_quality")
+        if isinstance(q, int) and 0 <= q <= 51:
+            modules.globals.video_quality = q
+        th = state.get("execution_threads")
+        if isinstance(th, int) and 1 <= th <= 64:
+            modules.globals.execution_threads = th
+        mm = state.get("max_memory")
+        if isinstance(mm, int) and 1 <= mm <= 128:
+            modules.globals.max_memory = mm
         modules.globals.virtual_camera = bool(state.get("virtual_camera", False))
         fx = state.get("fx_settings")
         if isinstance(fx, dict):
@@ -1514,7 +1536,12 @@ class _ProcessingWorker(QThread):
         det_count = 0
         cached_target_face = None
         cached_many_faces = None
-        det_interval = max(1, round(self._fps * 0.08))
+        # Live speed control: 0 = auto (~12 detections/s), N = every N-th frame.
+        configured_det = int(getattr(modules.globals, "live_detect_interval", 0) or 0)
+        if configured_det > 0:
+            det_interval = configured_det
+        else:
+            det_interval = max(1, round(self._fps * 0.08))
 
         while not self._stop.is_set():
             try:
@@ -2394,6 +2421,12 @@ class SimpleWindow(QMainWindow):
             update_status("No camera available")
             return
         _start_live(self._camera_indices[idx])
+
+
+# The landscape tabbed main window and compact simple window live in
+# modules/ui_shell.py; re-export them here (this replaces the earlier
+# vertical classes defined above, which stay as dead fallbacks).
+from modules.ui_shell import MainWindow, SimpleWindow  # noqa: E402,F811
 
 
 class _Window:

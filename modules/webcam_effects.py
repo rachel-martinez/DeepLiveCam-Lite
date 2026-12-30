@@ -1,7 +1,12 @@
-"""Lightweight webcam effects applied to processed BGR frames.
+"""Webcam effects applied to processed BGR frames.
+
+Includes colour filters, adjustments, background blur (u2netp), a built-in
+chroma key (green / blue / custom colour) with spill suppression, and
+background replacement with a chosen picture, a solid colour or a blur.
 
 All functions are safe to call from the live preview worker. The expensive
-background segmentation model is loaded lazily and only when enabled.
+segmentation model is loaded lazily and only when enabled; keyed backgrounds
+are resized once per frame size and cached.
 """
 
 from __future__ import annotations
@@ -25,6 +30,18 @@ _DEFAULTS = {
     "grain": 0,
     "pixelate": False,
     "cartoon": False,
+    # Chroma key
+    "chroma_key": False,
+    "chroma_color": "green",       # green | blue | custom
+    "chroma_custom": "#00ff00",    # RGB hex for chroma_color == "custom"
+    "chroma_similarity": 45,       # 0-100: how much of the key colour is removed
+    "chroma_smoothness": 15,       # 0-100: edge feathering
+    "chroma_spill": 55,            # 0-100: colour spill suppression
+    # Background replacement
+    "replace_bg": "none",          # none | blur | image | color
+    "bg_image": "",                # picture path for replace_bg == "image"
+    "bg_fit": "cover",             # cover | stretch
+    "bg_color": "#1b2a4a",         # colour for replace_bg == "color"
 }
 DEFAULTS = dict(_DEFAULTS)
 FILTER_NAMES = ("none", "bw", "sepia", "cool", "warm", "neon", "invert")
@@ -183,6 +200,158 @@ def _grain(frame: np.ndarray, amount: int) -> np.ndarray:
     return np.clip(frame.astype(np.float32) + noise, 0, 255).astype(np.uint8)
 
 
+# ─── chroma key ──────────────────────────────────────────────────────────
+
+
+def hex_to_bgr(value: str, default: tuple[int, int, int] = (0, 255, 0)) -> tuple[int, int, int]:
+    """'#rrggbb' (RGB hex) → BGR tuple. Falls back to ``default``."""
+    try:
+        text = str(value).strip().lstrip("#")
+        if len(text) == 6:
+            return (int(text[4:6], 16), int(text[2:4], 16), int(text[0:2], 16))
+    except (TypeError, ValueError):
+        pass
+    return default
+
+
+def _key_bgr(cfg: dict) -> tuple[int, int, int]:
+    colour = cfg.get("chroma_color", "green")
+    if colour == "blue":
+        return (255, 0, 0)
+    if colour == "custom":
+        return hex_to_bgr(cfg.get("chroma_custom", "#00ff00"))
+    return (0, 255, 0)
+
+
+def _chroma_alpha(frame: np.ndarray, cfg: dict) -> np.ndarray:
+    """Foreground alpha for chroma keying: 1 = person, 0 = key colour."""
+    key = np.uint8([[_key_bgr(cfg)]])
+    hsv_key = cv2.cvtColor(key, cv2.COLOR_BGR2HSV)[0, 0]
+    h0, s0 = float(hsv_key[0]), float(hsv_key[1])
+    if s0 < 40:  # greyish custom colour has no usable hue → green key
+        h0 = 60.0
+
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    h = hsv[..., 0].astype(np.int16)
+    s = hsv[..., 1]
+    v = hsv[..., 2]
+    diff = np.abs(h - int(round(h0)))
+    hue_dist = np.minimum(diff, 180 - diff)
+
+    sim = float(cfg.get("chroma_similarity", 45))
+    smooth = float(cfg.get("chroma_smoothness", 15))
+    h_tol = 6.0 + sim * 0.55
+    s_min = max(0.0, 90.0 - sim * 1.4)
+    v_min = max(0.0, 70.0 - sim * 1.0)
+    keyed = ((hue_dist <= h_tol) & (s >= s_min) & (v >= v_min)).astype(np.float32)
+    alpha = 1.0 - keyed
+    if smooth > 0:
+        k = int(max(3, (int(smooth * 0.16) | 1)))
+        alpha = cv2.GaussianBlur(alpha, (k, k), 0)
+    return alpha
+
+
+def _suppress_spill(frame: np.ndarray, cfg: dict) -> np.ndarray:
+    """Remove the key colour's cast from the subject (green/blue screen spill)."""
+    strength = int(cfg.get("chroma_spill", 55))
+    if strength <= 0:
+        return frame
+    amount = strength / 100.0
+    img = frame.astype(np.float32)
+    b, g, r = img[..., 0], img[..., 1], img[..., 2]
+    colour = cfg.get("chroma_color", "green")
+    if colour == "custom":
+        kb = _key_bgr(cfg)
+        if kb[1] >= kb[0] and kb[1] >= kb[2]:
+            colour = "green"
+        elif kb[0] >= kb[1] and kb[0] >= kb[2]:
+            colour = "blue"
+    if colour == "blue":
+        excess = np.clip(b - np.maximum(r, g), 0.0, None)
+        img[..., 0] = b - excess * amount
+    elif colour == "green":
+        excess = np.clip(g - np.maximum(r, b), 0.0, None)
+        img[..., 1] = g - excess * amount
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+# ─── background replacement ─────────────────────────────────────────────
+
+_bg_cache: dict = {"key": None, "img": None, "sized": {}}
+
+
+def _load_bg_image(path: str) -> np.ndarray | None:
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return None
+    key = (path, stamp)
+    if _bg_cache["key"] != key:
+        img = None
+        try:
+            from modules import imread_unicode
+            img = imread_unicode(path)
+        except Exception:
+            img = cv2.imread(path, cv2.IMREAD_COLOR)
+        _bg_cache.update(key=key, img=img, sized={})
+    return _bg_cache["img"]
+
+
+def fit_image(img: np.ndarray, w: int, h: int, fit: str = "cover") -> np.ndarray:
+    """Resize a background image to (w, h): stretch it or cover-crop it."""
+    if fit == "stretch":
+        return cv2.resize(img, (w, h), interpolation=cv2.INTER_LINEAR)
+    ih, iw = img.shape[:2]
+    scale = max(w / float(iw), h / float(ih))
+    nw, nh = max(w, int(round(iw * scale))), max(h, int(round(ih * scale)))
+    resized = cv2.resize(
+        img, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    )
+    x0 = (nw - w) // 2
+    y0 = (nh - h) // 2
+    return np.ascontiguousarray(resized[y0:y0 + h, x0:x0 + w])
+
+
+def _get_background(w: int, h: int, cfg: dict) -> np.ndarray | None:
+    mode = cfg.get("replace_bg", "none")
+    if mode == "image":
+        img = _load_bg_image(cfg.get("bg_image", ""))
+        if img is None:
+            return None
+        fit = cfg.get("bg_fit", "cover")
+        key = (id(img), w, h, fit)
+        sized = _bg_cache["sized"]
+        if key not in sized:
+            if len(sized) > 6:
+                sized.clear()
+            sized[key] = fit_image(img, w, h, fit)
+        return sized[key]
+    if mode == "color":
+        colour = hex_to_bgr(cfg.get("bg_color", "#1b2a4a"), (74, 42, 27))
+        return np.full((h, w, 3), colour, np.uint8)
+    return None
+
+
+def _composite(frame: np.ndarray, alpha: np.ndarray, cfg: dict) -> np.ndarray:
+    """Put ``frame`` (alpha=1) over the selected background (alpha=0)."""
+    mode = cfg.get("replace_bg", "none")
+    h, w = frame.shape[:2]
+    bg = None
+    if mode == "blur":
+        k = max(3, int(cfg.get("blur_strength", 18)) | 1)
+        bg = cv2.GaussianBlur(frame, (k, k), 0)
+    elif mode in ("image", "color"):
+        bg = _get_background(w, h, cfg)
+    if bg is None:
+        # No background picked yet: show the keyed-out area as neutral dark.
+        bg = np.full((h, w, 3), 24, np.uint8)
+    a = alpha[..., None]
+    out = frame.astype(np.float32) * a + bg.astype(np.float32) * (1.0 - a)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def apply(frame: np.ndarray, settings: dict | None = None) -> np.ndarray:
     """Return a frame with the selected effects. Input is never modified."""
     cfg = dict(DEFAULTS)
@@ -191,8 +360,13 @@ def apply(frame: np.ndarray, settings: dict | None = None) -> np.ndarray:
     if not cfg.get("enabled", True):
         return frame
 
+    chroma = bool(cfg.get("chroma_key"))
+    replace_mode = cfg.get("replace_bg", "none")
+    replace = replace_mode != "none"
     active = (
-        cfg.get("blur_bg")
+        chroma
+        or replace
+        or cfg.get("blur_bg")
         or cfg.get("blur_all")
         or cfg.get("filter", "none") != "none"
         or cfg.get("brightness")
@@ -207,8 +381,20 @@ def apply(frame: np.ndarray, settings: dict | None = None) -> np.ndarray:
         return frame
 
     out = frame
-    # Face swap results should stay sharp: only the background is blurred.
-    if cfg.get("blur_bg"):
+    bg_done = False
+    if chroma:
+        alpha = _chroma_alpha(out, cfg)
+        out = _suppress_spill(out, cfg)
+        out = _composite(out, alpha, cfg)
+        bg_done = True
+    elif replace:
+        # No green screen: cut the background out with the segmentation model.
+        mask = _segment(out)
+        if mask is not None:
+            out = _composite(out, mask, cfg)
+            bg_done = True
+    if not bg_done and cfg.get("blur_bg"):
+        # Face swap results should stay sharp: only the background is blurred.
         out = _blur_background(out, int(cfg.get("blur_strength", 18)))
     out = _apply_filter(out, cfg.get("filter", "none"))
     out = _adjust(

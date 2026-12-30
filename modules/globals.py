@@ -45,8 +45,10 @@ camera_input_combobox: Any | None = None # Placeholder for UI element if needed
 webcam_preview_running: bool = False
 show_fps: bool = False
 live_async_swap: bool = False    # Run the swap model off the live loop (see AsyncLiveSwapper)
+live_detect_interval: int = 0    # Live face detection: 0 = auto (about 12 Hz), N = every N-th frame
 virtual_camera: bool = False     # Send processed live frames to Unity Capture
-theme: str = "Liquid Glass"      # UI theme selected in the design selector
+theme: str = "Windows 10 Dark"   # UI theme (default: Explorer-like dark theme)
+app_background: str = ""         # Backdrop picture for the "Blur" theme ("" = default gradient)
 ui_mode: str = "full"            # Interface layout: "full" or "simple"
 ui_mode_cli: str | None = None   # --ui override from the command line (wins over saved state)
 

@@ -3,10 +3,11 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 set "VPY=%~dp0venv\Scripts\python.exe"
+set "CHECK=import sys, importlib.metadata as m, cv2, PySide6, onnxruntime; sys.exit(0 if sys.version_info[:2] >= (3, 10) and m.packages_distributions().get('onnxruntime') == ['onnxruntime-gpu'] else 1)"
 
 rem --- 1) Existing venv: ready / repair / rebuild ---------------------
 if exist "%VPY%" (
-    "%VPY%" -c "import sys, cv2, PySide6, onnxruntime; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)" >nul 2>nul
+    "%VPY%" -c "%CHECK%" >nul 2>nul
     if not errorlevel 1 (
         echo [Setup] Environment is ready.
         exit /b 0
@@ -14,8 +15,8 @@ if exist "%VPY%" (
     "%VPY%" -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)" >nul 2>nul
     if not errorlevel 1 (
         echo [Setup] Installing missing dependencies into the existing venv...
-        "%VPY%" -m pip install -r "%~dp0requirements.txt"
-        "%VPY%" -c "import cv2, PySide6, onnxruntime" >nul 2>nul
+        call :install_deps
+        "%VPY%" -c "%CHECK%" >nul 2>nul
         if not errorlevel 1 (
             echo [Setup] Environment is ready.
             exit /b 0
@@ -53,16 +54,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [Setup] Installing dependencies - this can take several minutes and about 6 GB of disk space ...
-"%VPY%" -m pip install --upgrade pip
-"%VPY%" -m pip install -r "%~dp0requirements.txt"
+call :install_deps
 if errorlevel 1 (
     echo [Setup] Dependency installation failed. Check the internet connection and run setup.bat again.
     pause
     exit /b 1
 )
 
-"%VPY%" -c "import cv2, PySide6, onnxruntime" >nul 2>nul
+"%VPY%" -c "%CHECK%" >nul 2>nul
 if errorlevel 1 (
     echo [Setup] Dependencies were installed but failed to import.
     pause
@@ -71,3 +70,15 @@ if errorlevel 1 (
 
 echo [Setup] Done. You can now start the app with run.bat
 exit /b 0
+
+:install_deps
+echo [Setup] Installing dependencies - this can take several minutes and about 6 GB of disk space ...
+"%VPY%" -m pip install --upgrade pip
+"%VPY%" -m pip install -r "%~dp0requirements.txt"
+if errorlevel 1 exit /b 1
+rem insightface pulls the CPU-only onnxruntime build, which overwrites the
+rem files of onnxruntime-gpu. Put the GPU build back last so CUDA works.
+echo [Setup] Activating the GPU build of onnxruntime ...
+"%VPY%" -m pip uninstall -y onnxruntime >nul 2>nul
+"%VPY%" -m pip install --force-reinstall --no-deps onnxruntime-gpu==1.26.0
+exit /b %errorlevel%
