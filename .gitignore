@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Editors / OS
+.idea/
+.vscode/
+.todo
+*.log
+*.backup
+
+# Virtual environments
+venv/
+.venv/
+env/
+tf_env/
+env/
+workflow/
+gfpgan/
+
+# Models (downloaded on demand — never commit them)
+/models/
+*.onnx
+
+# Local user state and artifacts
+switch_states.json
+output.png
+dist/
+.tmp/
+temp/
+
+# Heavy demo media (kept out of the repo to stay lightweight)
+media/
+
+# Misc
+*.mp4
+*.mkv
+faceswap/
+install.bat
+/.claude
