@@ -613,6 +613,31 @@ class MainWindow(QMainWindow):
         cg.setColumnStretch(1, 1)
         cg.setColumnStretch(3, 1)
         lay.addWidget(chroma)
+
+        exp_box = QGroupBox(_("Experimental"))
+        eg = QGridLayout(exp_box)
+        eg.setHorizontalSpacing(10)
+        eg.setVerticalSpacing(5)
+        self.sw_laser = self._fx_toggle(
+            "laser_eyes", "Laser eyes (experimental)",
+            _("Shoot glowing laser beams from the eyes in Live mode"),
+        )
+        eg.addWidget(self.sw_laser, 0, 0, 1, 4)
+        eg.addWidget(QLabel(_("Laser power")), 1, 0)
+        self.s_laser_power = self._fx_slider(
+            20, 200, "laser_intensity", _("Brightness and thickness of the beams")
+        )
+        eg.addWidget(self.s_laser_power, 1, 1, 1, 3)
+        eg.addWidget(QLabel(_("Laser colour")), 2, 0)
+        self.lbl_laser_swatch = QLabel()
+        self.lbl_laser_swatch.setFixedSize(20, 20)
+        self._paint_swatch(self.lbl_laser_swatch, self._fx.get("laser_color", "#ff2020"))
+        eg.addWidget(self.lbl_laser_swatch, 2, 1)
+        self.btn_laser_color = QPushButton(_("Colour..."))
+        self.btn_laser_color.clicked.connect(self._pick_laser_color)
+        eg.addWidget(self.btn_laser_color, 2, 2, 1, 2)
+        eg.setColumnStretch(1, 1)
+        lay.addWidget(exp_box)
         lay.addStretch(1)
 
         scroll = QScrollArea()
@@ -693,6 +718,15 @@ class MainWindow(QMainWindow):
         if colour.isValid():
             self._fx["bg_color"] = colour.name()
             self._paint_swatch(self.lbl_bg_swatch, colour.name())
+            _ui().save_switch_states()
+
+    def _pick_laser_color(self) -> None:
+        colour = QColorDialog.getColor(
+            QColor(self._fx.get("laser_color", "#ff2020")), self, _("Laser colour")
+        )
+        if colour.isValid():
+            self._fx["laser_color"] = colour.name()
+            self._paint_swatch(self.lbl_laser_swatch, colour.name())
             _ui().save_switch_states()
 
     # ── tab: design ──────────────────────────────────────────────────────

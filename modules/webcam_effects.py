@@ -11,7 +11,9 @@ are resized once per frame size and cached.
 
 from __future__ import annotations
 
+import math
 import os
+import time
 
 import cv2
 import numpy as np
@@ -42,6 +44,10 @@ _DEFAULTS = {
     "bg_image": "",                # picture path for replace_bg == "image"
     "bg_fit": "cover",             # cover | stretch
     "bg_color": "#1b2a4a",         # colour for replace_bg == "color"
+    # Experimental
+    "laser_eyes": False,
+    "laser_intensity": 100,        # 20-200: beam brightness / thickness
+    "laser_color": "#ff2020",
 }
 DEFAULTS = dict(_DEFAULTS)
 FILTER_NAMES = ("none", "bw", "sepia", "cool", "warm", "neon", "invert")
@@ -352,7 +358,86 @@ def _composite(frame: np.ndarray, alpha: np.ndarray, cfg: dict) -> np.ndarray:
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def apply(frame: np.ndarray, settings: dict | None = None) -> np.ndarray:
+def _laser_eyes(frame: np.ndarray, eyes, cfg: dict, t: float | None = None) -> np.ndarray:
+    """Experimental: glowing laser beams shot from the eyes.
+
+    ``eyes`` is a flat list [(x1, y1), (x2, y2), ...] of eye keypoints (pairs
+    per face). Beams fan out from the face centre, flicker slightly and are
+    built in three additive layers: wide soft glow, tight bright beam and a
+    white-hot core. Returns a new frame; the input is not modified.
+    """
+    try:
+        pts = [(float(x), float(y)) for x, y in (eyes or [])[:8]]
+    except (TypeError, ValueError):
+        return frame
+    if len(pts) < 2:
+        return frame
+    power = int(cfg.get("laser_intensity", 100))
+    if power <= 0:
+        return frame
+
+    h, w = frame.shape[:2]
+    unit = (w + h) / 2.0
+    bgr = hex_to_bgr(cfg.get("laser_color", "#ff2020"), (36, 32, 255))
+    if t is None:
+        t = time.time()
+
+    beams = []
+    for i in range(0, len(pts) - 1, 2):
+        a, b = pts[i], pts[i + 1]
+        mid_x = (a[0] + b[0]) / 2.0
+        mid_y = (a[1] + b[1]) / 2.0
+        eye_dist = max(10.0, math.hypot(a[0] - b[0], a[1] - b[1]))
+        for ex, ey in (a, b):
+            dx, dy = ex - mid_x, ey - mid_y
+            n = math.hypot(dx, dy) or 1.0
+            dx, dy = dx / n, dy / n + 0.16  # fan out, slightly downwards
+            n2 = math.hypot(dx, dy) or 1.0
+            dx, dy = dx / n2, dy / n2
+            end = (
+                int(round(ex + dx * unit * 1.5)),
+                int(round(ey + dy * unit * 1.5)),
+            )
+            beams.append((int(round(ex)), int(round(ey)), end, eye_dist))
+    if not beams:
+        return frame
+
+    eye_dist = beams[0][3]
+    flicker = 0.84 + 0.16 * math.sin(t * 43.0)
+    k = min(1.25, (power / 100.0) * flicker)
+
+    def _col(scale: float):
+        return tuple(int(min(255, c * scale)) for c in bgr)
+
+    # 1) wide soft glow around the beams and the eyes
+    glow = np.zeros_like(frame)
+    for ex, ey, end, ed in beams:
+        cv2.line(glow, (ex, ey), end, _col(0.55 * k), max(3, int(ed * 0.7)), cv2.LINE_AA)
+        cv2.circle(glow, (ex, ey), max(3, int(ed * 0.45)), _col(0.65 * k), -1, cv2.LINE_AA)
+    glow = cv2.GaussianBlur(glow, (0, 0), max(2.0, eye_dist * 0.14))
+    out = cv2.add(frame, glow)
+
+    # 2) tight bright beam
+    mid = np.zeros_like(frame)
+    for ex, ey, end, ed in beams:
+        cv2.line(mid, (ex, ey), end, _col(0.95 * k), max(2, int(ed * 0.16)), cv2.LINE_AA)
+    mid = cv2.GaussianBlur(mid, (0, 0), 1.6)
+    out = cv2.add(out, mid)
+
+    # 3) white-hot core
+    core = np.zeros_like(frame)
+    for ex, ey, end, ed in beams:
+        cv2.line(core, (ex, ey), end, (255, 255, 255), max(1, int(ed * 0.055)), cv2.LINE_AA)
+    out = cv2.add(out, core)
+    return out
+
+
+def apply(
+    frame: np.ndarray,
+    settings: dict | None = None,
+    eyes=None,
+    time_s: float | None = None,
+) -> np.ndarray:
     """Return a frame with the selected effects. Input is never modified."""
     cfg = dict(DEFAULTS)
     if settings:
@@ -366,6 +451,7 @@ def apply(frame: np.ndarray, settings: dict | None = None) -> np.ndarray:
     active = (
         chroma
         or replace
+        or cfg.get("laser_eyes")
         or cfg.get("blur_bg")
         or cfg.get("blur_all")
         or cfg.get("filter", "none") != "none"
@@ -413,4 +499,6 @@ def apply(frame: np.ndarray, settings: dict | None = None) -> np.ndarray:
         out = _vignette(out)
     if cfg.get("grain"):
         out = _grain(out, int(cfg.get("grain", 0)))
+    if cfg.get("laser_eyes") and eyes:
+        out = _laser_eyes(out, eyes, cfg, time_s)
     return out

@@ -1553,6 +1553,7 @@ class _ProcessingWorker(QThread):
             if modules.globals.live_mirror:
                 temp_frame = gpu_flip(temp_frame, 1)
 
+            cached_faces = None
             if not modules.globals.map_faces:
                 source_path = modules.globals.source_path
                 if not source_path:
@@ -1694,7 +1695,18 @@ class _ProcessingWorker(QThread):
 
             # Webcam effects run after face swap/enhancement so the face stays
             # sharp when background blur is enabled.
-            temp_frame = webcam_effects.apply(temp_frame, modules.globals.fx_settings)
+            eyes = None
+            if modules.globals.fx_settings.get("laser_eyes") and cached_faces:
+                pts = []
+                for face in cached_faces[:6]:
+                    kps = getattr(face, "kps", None)
+                    if kps is not None and len(kps) >= 2:
+                        pts.append((float(kps[0][0]), float(kps[0][1])))
+                        pts.append((float(kps[1][0]), float(kps[1][1])))
+                eyes = pts or None
+            temp_frame = webcam_effects.apply(
+                temp_frame, modules.globals.fx_settings, eyes=eyes
+            )
 
             if modules.globals.show_fps:
                 cv2.putText(

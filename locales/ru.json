@@ -122,5 +122,11 @@
     "Max memory (GB):": "Лимит памяти (ГБ):",
     "Active providers:": "Активные провайдеры:",
     "Number of CPU threads used for inference": "Число потоков CPU для инференса",
-    "Provider is chosen automatically or via --execution-provider (cuda / dml / cpu). Threads and the memory limit apply immediately.": "Провайдер выбирается автоматически или через --execution-provider (cuda / dml / cpu). Потоки и лимит памяти применяются сразу."
+    "Provider is chosen automatically or via --execution-provider (cuda / dml / cpu). Threads and the memory limit apply immediately.": "Провайдер выбирается автоматически или через --execution-provider (cuda / dml / cpu). Потоки и лимит памяти применяются сразу.",
+    "Experimental": "Экспериментальное",
+    "Laser eyes (experimental)": "Лазеры из глаз (экспериментально)",
+    "Shoot glowing laser beams from the eyes in Live mode": "Стрелять светящимися лазерными лучами из глаз в режиме Live",
+    "Laser power": "Мощность лазера",
+    "Brightness and thickness of the beams": "Яркость и толщина лучей",
+    "Laser colour": "Цвет лазера"
 }
