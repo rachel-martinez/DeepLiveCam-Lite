@@ -17,5 +17,5 @@ opennsfw2==0.18.0
 keras>=3.0.0
 protobuf>=6.33.5,<8
 pygrabber; sys_platform == 'win32'
-scikit-learn>=1.4
+scikit-learn>=1.10.0
 pyvirtualcam==0.15.0; sys_platform == 'win32'
