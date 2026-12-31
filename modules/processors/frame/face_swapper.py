@@ -186,9 +186,7 @@ ADAPTIVE_QUALITY = True
 # --- END: Mac M1-M5 Optimizations ---
 
 abs_dir = os.path.dirname(os.path.abspath(__file__))
-models_dir = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(abs_dir))), "models"
-)
+from modules.paths import MODELS_DIR as models_dir  # works in source and frozen .exe
 
 def _has_gpu_provider() -> bool:
     """True when a hardware-accelerated execution provider is selected."""

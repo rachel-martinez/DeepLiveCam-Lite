@@ -33,7 +33,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QGroupBox, QWidget
 
 import modules.globals
-from modules.paths import ROOT_DIR
+from modules.paths import BUNDLE_DIR
 
 BLUR_THEME = "Blur"
 CARD_RADIUS = 14.0
@@ -43,7 +43,7 @@ CARD_SHADOW_SIGMA = 6.0
 BLUR_SIGMA = 20.0        # backdrop blur radius in window pixels
 GLASS_ZOOM = 1.10        # slight magnification of the blurred backdrop
 
-BACKGROUNDS_DIR = os.path.join(ROOT_DIR, "assets", "backgrounds")
+BACKGROUNDS_DIR = os.path.join(BUNDLE_DIR, "assets", "backgrounds")
 
 _BG_CACHE = {"key": None, "img": None}
 

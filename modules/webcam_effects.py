@@ -61,8 +61,12 @@ _DEFAULTS = {
 DEFAULTS = dict(_DEFAULTS)
 FILTER_NAMES = ("none", "bw", "sepia", "cool", "warm", "neon", "invert")
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_MODEL_PATH = os.path.join(_ROOT, "models", "u2netp.onnx")
+try:
+    from modules.paths import find_model as _find_model
+    _MODEL_PATH = _find_model("u2netp.onnx")
+except Exception:  # pragma: no cover - fallback for odd import setups
+    _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _MODEL_PATH = os.path.join(_ROOT, "models", "u2netp.onnx")
 
 _session = None
 _session_failed = False

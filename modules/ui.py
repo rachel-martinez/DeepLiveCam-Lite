@@ -68,6 +68,7 @@ from modules.face_analyser import (
 from modules.gettext import LanguageManager
 from modules.gpu_processing import gpu_cvt_color, gpu_flip, gpu_resize
 from modules import glass, themes, virtual_camera, webcam_effects
+from modules.paths import ROOT_DIR as _APP_ROOT_DIR
 from modules.processors.frame.core import get_frame_processors_modules
 from modules.utilities import (
     has_image_extension,
@@ -350,7 +351,7 @@ def save_switch_states():
         "fx_settings": dict(modules.globals.fx_settings),
     }
     try:
-        with open("switch_states.json", "w") as f:
+        with open(os.path.join(_APP_ROOT_DIR, "switch_states.json"), "w") as f:
             json.dump(state, f)
     except OSError:
         pass
@@ -358,7 +359,7 @@ def save_switch_states():
 
 def load_switch_states():
     try:
-        with open("switch_states.json", "r") as f:
+        with open(os.path.join(_APP_ROOT_DIR, "switch_states.json"), "r") as f:
             state = json.load(f)
         modules.globals.keep_fps = state.get("keep_fps", True)
         modules.globals.keep_audio = state.get("keep_audio", True)
@@ -459,7 +460,11 @@ def update_status(text: str) -> None:
 
 def check_and_ignore_nsfw(target, destroy: Optional[Callable] = None) -> bool:
     from numpy import ndarray
-    from modules.predicter import predict_frame, predict_image, predict_video
+    try:
+        from modules.predicter import predict_frame, predict_image, predict_video
+    except Exception as exc:  # optional heavy deps absent (e.g. in the EXE build)
+        update_status(f"NSFW filter is unavailable in this build: {exc}")
+        return False
 
     check_nsfw = None
     if isinstance(target, str):

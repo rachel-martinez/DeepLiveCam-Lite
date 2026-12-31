@@ -7,6 +7,12 @@ import sys
 project_root = os.path.dirname(os.path.abspath(__file__))
 os.environ["PATH"] = project_root + os.pathsep + os.environ.get("PATH", "")
 
+# Frozen build (PyInstaller .exe): ffmpeg/ffprobe ship inside the bundle.
+if getattr(sys, "frozen", False):
+    _ffmpeg_dir = os.path.join(getattr(sys, "_MEIPASS", project_root), "ffmpeg")
+    if os.path.isdir(_ffmpeg_dir):
+        os.environ["PATH"] = _ffmpeg_dir + os.pathsep + os.environ.get("PATH", "")
+
 
 def _venv_python():
     """Path to the project venv interpreter, if one exists next to run.py."""
@@ -22,6 +28,7 @@ def _venv_python():
 _venv_python_path = _venv_python()
 if (
     _venv_python_path
+    and not getattr(sys, "frozen", False)
     and not os.environ.get("DLC_IN_VENV")
     and os.path.normcase(os.path.realpath(sys.executable))
     != os.path.normcase(os.path.realpath(_venv_python_path))

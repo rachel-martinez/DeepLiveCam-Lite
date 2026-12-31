@@ -60,6 +60,23 @@
 Виртуальная камера (Unity Video Capture): один раз запустите
 `INSTALL_VIRTUAL_CAMERA.bat` от имени администратора.
 
+## Готовый EXE и релизы
+
+В разделе **Releases** этого репозитория лежат:
+
+- **`DeepLiveCam-Lite.exe`** — один самодостаточный файл для Windows, Python не нужен.
+  Внутри: PySide6, OpenCV, onnxruntime (CPU-сборка, работает на любом ПК), insightface,
+  `ffmpeg.exe`/`ffprobe.exe`, интерфейс, фоны и маленькая модель `u2netp.onnx`.
+  Крупные модели (замена лица + анализ лиц, ~880 МБ) скачиваются при первом запуске
+  в папку `models` **рядом с exe** — интернет нужен один раз. Настройки хранятся в
+  `switch_states.json` там же, рядом с exe.
+  Для GPU-ускорения (CUDA/DirectML) используйте исходники и `run-cuda.bat` / `run-directml.bat`.
+- **`DeepLiveCam-Lite-2.1.5-source.zip`** — исходный код (экспорт `git archive`).
+
+Собрать exe самому: в отдельном окружении с `requirements.txt` и `pyinstaller`
+выполнить `python tools/build_exe.py` (ffmpeg берётся из `FFMPEG_DIR` или `PATH`,
+результат — `dist/DeepLiveCam-Lite.exe`).
+
 ## Готовый архив для друга
 
 ```bat
@@ -96,7 +113,8 @@ modules/glass.py          блюр-фон и стеклянные карточк
 modules/themes.py         темы: Windows 10 Dark (по умолчанию), Blur, Neon Dark, Classic Light
 modules/webcam_effects.py эффекты Live: фильтры, хромакей, замена фона, размытие
 modules/model_downloader.py  автоскачивание моделей
-tools/build_release.py    сборка лёгкого релизного архива
+tools/build_release.py    сборка лёгкого релизного архива (исходники + модели)
+tools/build_exe.py        сборка автономного DeepLiveCam-Lite.exe (PyInstaller onefile)
 assets/backgrounds/       встроенные фоны для темы Blur и хромакея
 assets/glass_bg.png       запасная фоновая картинка
 locales/                  переводы интерфейса (включая ru)

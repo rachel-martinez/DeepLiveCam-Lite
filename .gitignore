@@ -30,6 +30,9 @@ output.png
 dist/
 .tmp/
 temp/
+.buildvenv/
+.buildvenv-setup.log
+build_exe/
 
 # Heavy demo media (kept out of the repo to stay lightweight)
 media/
